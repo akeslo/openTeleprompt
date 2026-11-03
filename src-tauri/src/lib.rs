@@ -282,6 +282,20 @@ fn toggle_passthrough_state(passthrough: &AtomicBool, is_classic: bool) -> (bool
     (next, effective)
 }
 
+/// Merge a JSON patch into a Config, field by field. Pure: no I/O, no locking.
+fn apply_config_patch(cfg: &mut Config, patch: &serde_json::Value) {
+    if let Some(v) = patch.get("scrollSpeed").and_then(|v| v.as_f64()) { cfg.scroll_speed = v; }
+    if let Some(v) = patch.get("threshold").and_then(|v| v.as_f64()) { cfg.threshold = v; }
+    if let Some(v) = patch.get("screenshareHidden").and_then(|v| v.as_bool()) { cfg.screenshare_hidden = v; }
+    if let Some(v) = patch.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.to_string(); }
+    if let Some(v) = patch.get("opacity").and_then(|v| v.as_f64()) { cfg.opacity = v; }
+    if let Some(v) = patch.get("autoScroll").and_then(|v| v.as_bool()) { cfg.auto_scroll = v; }
+    if let Some(v) = patch.get("micDeviceId").and_then(|v| v.as_str()) { cfg.mic_device_id = v.to_string(); }
+    if let Some(v) = patch.get("theme").and_then(|v| v.as_str()) { cfg.theme = v.to_string(); }
+    if let Some(v) = patch.get("fontSize").and_then(|v| v.as_f64()) { cfg.font_size = v; }
+    if let Some(v) = patch.get("textAlign").and_then(|v| v.as_str()) { cfg.text_align = v.to_string(); }
+}
+
 // ── Commands ───────────────────────────────────────────────
 
 // Called from JS after window mounts — runs on Tauri's main thread dispatcher
@@ -307,16 +321,7 @@ fn get_config(state: State<AppState>) -> Config {
 #[tauri::command]
 fn set_config(app: AppHandle, state: State<AppState>, patch: serde_json::Value) {
     let mut cfg = state.config.lock().unwrap();
-    if let Some(v) = patch.get("scrollSpeed").and_then(|v| v.as_f64()) { cfg.scroll_speed = v; }
-    if let Some(v) = patch.get("threshold").and_then(|v| v.as_f64()) { cfg.threshold = v; }
-    if let Some(v) = patch.get("screenshareHidden").and_then(|v| v.as_bool()) { cfg.screenshare_hidden = v; }
-    if let Some(v) = patch.get("mode").and_then(|v| v.as_str()) { cfg.mode = v.to_string(); }
-    if let Some(v) = patch.get("opacity").and_then(|v| v.as_f64()) { cfg.opacity = v; }
-    if let Some(v) = patch.get("autoScroll").and_then(|v| v.as_bool()) { cfg.auto_scroll = v; }
-    if let Some(v) = patch.get("micDeviceId").and_then(|v| v.as_str()) { cfg.mic_device_id = v.to_string(); }
-    if let Some(v) = patch.get("theme").and_then(|v| v.as_str()) { cfg.theme = v.to_string(); }
-    if let Some(v) = patch.get("fontSize").and_then(|v| v.as_f64()) { cfg.font_size = v; }
-    if let Some(v) = patch.get("textAlign").and_then(|v| v.as_str()) { cfg.text_align = v.to_string(); }
+    apply_config_patch(&mut cfg, &patch);
 
     let cfg_clone = cfg.clone();
     save_config(&cfg_clone);
@@ -967,5 +972,30 @@ mod tests {
             assert_eq!(next, expected);
             assert_eq!(passthrough.load(Ordering::Relaxed), expected);
         }
+    }
+
+    #[test]
+    fn apply_config_patch_updates_present_fields_only() {
+        let mut cfg = Config::default();
+        let before = cfg.clone();
+        let patch = serde_json::json!({"scrollSpeed": 3.5, "mode": "notch", "autoScroll": true, "textAlign": "left", "bogus": 1});
+        apply_config_patch(&mut cfg, &patch);
+        assert_eq!(cfg.scroll_speed, 3.5);
+        assert_eq!(cfg.mode, "notch");
+        assert!(cfg.auto_scroll);
+        assert_eq!(cfg.text_align, "left");
+        assert_eq!(cfg.threshold, before.threshold);
+        assert_eq!(cfg.theme, before.theme);
+        assert_eq!(cfg.font_size, before.font_size);
+    }
+
+    #[test]
+    fn apply_config_patch_ignores_wrong_types() {
+        let mut cfg = Config::default();
+        let before = cfg.clone();
+        apply_config_patch(&mut cfg, &serde_json::json!({"scrollSpeed": "fast", "mode": 5, "autoScroll": "yes"}));
+        assert_eq!(cfg.scroll_speed, before.scroll_speed);
+        assert_eq!(cfg.mode, before.mode);
+        assert_eq!(cfg.auto_scroll, before.auto_scroll);
     }
 }
